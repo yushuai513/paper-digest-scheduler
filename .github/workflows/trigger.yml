@@ -1,0 +1,50 @@
+name: Trigger paper digest
+
+on:
+  schedule:
+    # Temporary 10-minute schedule used to validate that public-repo schedule
+    # events fire promptly. Replaced with the final Beijing-morning slots after
+    # validation.
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: trigger-paper-digest
+  cancel-in-progress: false
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Dispatch private digest workflow
+        env:
+          DIGEST_TRIGGER_TOKEN: ${{ secrets.DIGEST_TRIGGER_TOKEN }}
+        run: |
+          set -euo pipefail
+          code=$(curl -sS -o /tmp/dispatch.out -w "%{http_code}" -X POST \
+            -H "Authorization: Bearer $DIGEST_TRIGGER_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -H "User-Agent: paper-digest-scheduler" \
+            https://api.github.com/repos/yushuai513/jamming-paper-digest/actions/workflows/daily.yml/dispatches \
+            -d '{"ref":"main"}')
+          echo "dispatch HTTP $code"
+          cat /tmp/dispatch.out
+          test "$code" = "204" -o "$code" = "200"
+
+      - name: Heartbeat commit
+        run: |
+          set -euo pipefail
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > heartbeat.txt
+          git config user.name "digest-trigger-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add heartbeat.txt
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "chore: heartbeat $(date -u +%F)"
+          git push
